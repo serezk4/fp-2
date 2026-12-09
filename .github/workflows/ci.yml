@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GHC: "9.6.7"
+  HLINT: "3.8"
+  ORMOLU: "0.9.0.0"
+
+jobs:
+  haskell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Format
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            "https://github.com/tweag/ormolu/releases/download/${ORMOLU}/ormolu-x86_64-linux.zip" \
+            --output "$RUNNER_TEMP/ormolu.zip"
+          unzip -o "$RUNNER_TEMP/ormolu.zip" -d "$RUNNER_TEMP/ormolu-bin"
+          chmod +x "$RUNNER_TEMP/ormolu-bin/ormolu"
+          "$RUNNER_TEMP/ormolu-bin/ormolu" --version
+          mapfile -d '' files < <(find src app test -type f -name '*.hs' -print0)
+          "$RUNNER_TEMP/ormolu-bin/ormolu" --check-idempotence --mode check "${files[@]}"
+
+      - name: Lint
+        run: |
+          curl -sSL "https://github.com/ndmitchell/hlint/releases/download/v$HLINT/hlint-$HLINT-x86_64-linux.tar.gz" | tar -xz
+          "hlint-$HLINT/hlint" src app test
+
+      - uses: haskell-actions/setup@v2
+        id: setup
+        with:
+          ghc-version: ${{ env.GHC }}
+          cabal-version: "3.12.1.0"
+
+      - name: Configure
+        run: |
+          cabal update
+          cabal configure --enable-tests --ghc-options=-Werror
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: cabal-${{ runner.os }}-${{ env.GHC }}-${{ hashFiles('lab2.cabal') }}
+          restore-keys: cabal-${{ runner.os }}-${{ env.GHC }}-
+
+      - run: cabal build all
+      - run: cabal test all --test-show-details=direct
+      - run: cabal run lab2
