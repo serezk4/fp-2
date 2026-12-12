@@ -1,145 +1,138 @@
-module AvlDict
-  ( Dict,
-    empty,
-    singleton,
-    fromList,
-    insert,
-    insertWith,
-    delete,
-    adjust,
-    lookup,
-    findWithDefault,
-    member,
-    size,
-    null,
-    union,
-    unionWith,
-    filter,
-    filterWithKey,
-    map,
-    mapWithKey,
-    foldr,
-    foldl,
-    foldrWithKey,
-    foldlWithKey,
-    toList,
-    keys,
-    elems,
-    valid,
-  )
-where
+module AvlDict (Dict, empty, fromList, insert, delete, lookup, filter, map, foldl, foldr, toList) where
 
-import qualified AvlDict.Internal as T
-import qualified Data.Foldable as F
-import Data.Maybe (fromMaybe, isJust)
-import Prelude hiding (filter, foldl, foldr, lookup, map, null)
+import Data.Validity (Validity (..), annotate, check)
+import Prelude hiding (filter, foldl, foldr, lookup, map)
 import qualified Prelude as P
 
-newtype Dict k v = Dict (T.Tree k v)
+data Dict k v
+  = Empty
+  | Node
+      { nodeHeight :: Int,
+        left :: Dict k v,
+        key :: k,
+        value :: v,
+        right :: Dict k v
+      }
 
 empty :: Dict k v
-empty = Dict T.Leaf
+empty = Empty
 
-singleton :: k -> v -> Dict k v
-singleton k v = Dict (T.node T.Leaf k v T.Leaf)
+height :: Dict k v -> Int
+height Empty = 0
+height Node {nodeHeight = h} = h
+
+node :: Dict k v -> k -> v -> Dict k v -> Dict k v
+node l k v r = Node (1 + max (height l) (height r)) l k v r
+
+rotateRight :: Dict k v -> Dict k v
+rotateRight (Node _ (Node _ ll lk lv lr) k v r) = node ll lk lv (node lr k v r)
+rotateRight t = t
+
+rotateLeft :: Dict k v -> Dict k v
+rotateLeft (Node _ l k v (Node _ rl rk rv rr)) = node (node l k v rl) rk rv rr
+rotateLeft t = t
+
+balance :: Dict k v -> k -> v -> Dict k v -> Dict k v
+balance l k v r
+  | height l - height r > 1 =
+      case l of
+        Node _ ll _ _ lr | height ll < height lr -> rotateRight (node (rotateLeft l) k v r)
+        _ -> rotateRight (node l k v r)
+  | height r - height l > 1 =
+      case r of
+        Node _ rl _ _ rr | height rr < height rl -> rotateLeft (node l k v (rotateRight r))
+        _ -> rotateLeft (node l k v r)
+  | otherwise = node l k v r
+
+insert :: (Ord k) => k -> v -> Dict k v -> Dict k v
+insert k v Empty = node Empty k v Empty
+insert k v (Node _ l oldKey oldValue r) =
+  case compare k oldKey of
+    LT -> balance (insert k v l) oldKey oldValue r
+    GT -> balance l oldKey oldValue (insert k v r)
+    EQ -> node l k v r
+
+lookup :: (Ord k) => k -> Dict k v -> Maybe v
+lookup _ Empty = Nothing
+lookup k (Node _ l oldKey v r) =
+  case compare k oldKey of
+    LT -> lookup k l
+    GT -> lookup k r
+    EQ -> Just v
+
+delete :: (Ord k) => k -> Dict k v -> Dict k v
+delete _ Empty = Empty
+delete k (Node _ l oldKey v r) =
+  case compare k oldKey of
+    LT -> balance (delete k l) oldKey v r
+    GT -> balance l oldKey v (delete k r)
+    EQ -> case r of
+      Empty -> l
+      _ ->
+        let (minKey, minValue, rest) = removeMin r
+         in balance l minKey minValue rest
+
+removeMin :: Dict k v -> (k, v, Dict k v)
+removeMin (Node _ Empty k v r) = (k, v, r)
+removeMin (Node _ l k v r) =
+  let (minKey, minValue, rest) = removeMin l
+   in (minKey, minValue, balance rest k v r)
+removeMin Empty = error "removeMin: empty tree"
 
 fromList :: (Ord k) => [(k, v)] -> Dict k v
 fromList = P.foldl (\d (k, v) -> insert k v d) empty
 
-insert :: (Ord k) => k -> v -> Dict k v -> Dict k v
-insert = insertWith const
-
-insertWith :: (Ord k) => (v -> v -> v) -> k -> v -> Dict k v -> Dict k v
-insertWith f k v (Dict t) = Dict (T.insertWith f k v t)
-
-delete :: (Ord k) => k -> Dict k v -> Dict k v
-delete k (Dict t) = Dict (T.delete k t)
-
-adjust :: (Ord k) => (v -> v) -> k -> Dict k v -> Dict k v
-adjust f k d = maybe d (\v -> insert k (f v) d) (lookup k d)
-
-lookup :: (Ord k) => k -> Dict k v -> Maybe v
-lookup k (Dict t) = T.lookup k t
-
-findWithDefault :: (Ord k) => v -> k -> Dict k v -> v
-findWithDefault def k = fromMaybe def . lookup k
-
-member :: (Ord k) => k -> Dict k v -> Bool
-member k = isJust . lookup k
-
-size :: Dict k v -> Int
-size (Dict t) = T.size t
-
-null :: Dict k v -> Bool
-null d = size d == 0
-
-union :: (Ord k) => Dict k v -> Dict k v -> Dict k v
-union = unionWith const
-
-unionWith :: (Ord k) => (v -> v -> v) -> Dict k v -> Dict k v -> Dict k v
-unionWith f (Dict a) (Dict b) = Dict (T.unionWith f a b)
-
-filter :: (v -> Bool) -> Dict k v -> Dict k v
-filter p = filterWithKey (const p)
-
-filterWithKey :: (k -> v -> Bool) -> Dict k v -> Dict k v
-filterWithKey p (Dict t) = Dict (T.filterWithKey p t)
+filter :: (Ord k) => (v -> Bool) -> Dict k v -> Dict k v
+filter p d = collect d empty
+  where
+    collect Empty acc = acc
+    collect (Node _ l k v r) acc
+      | p v = insert k v rest
+      | otherwise = rest
+      where
+        rest = collect l (collect r acc)
 
 map :: (a -> b) -> Dict k a -> Dict k b
-map f = mapWithKey (const f)
-
-mapWithKey :: (k -> a -> b) -> Dict k a -> Dict k b
-mapWithKey f (Dict t) = Dict (T.mapWithKey f t)
+map _ Empty = Empty
+map f (Node h l k v r) = Node h (map f l) k (f v) (map f r)
 
 foldr :: (v -> b -> b) -> b -> Dict k v -> b
-foldr f = foldrWithKey (const f)
+foldr _ acc Empty = acc
+foldr f acc (Node _ l _ v r) = foldr f (f v (foldr f acc r)) l
 
 foldl :: (b -> v -> b) -> b -> Dict k v -> b
-foldl f = foldlWithKey (\acc _ v -> f acc v)
-
-foldrWithKey :: (k -> v -> b -> b) -> b -> Dict k v -> b
-foldrWithKey f z (Dict t) = T.foldrWithKey f z t
-
-foldlWithKey :: (b -> k -> v -> b) -> b -> Dict k v -> b
-foldlWithKey f z (Dict t) = T.foldlWithKey f z t
+foldl _ acc Empty = acc
+foldl f acc (Node _ l _ v r) = foldl f (f (foldl f acc l) v) r
 
 toList :: Dict k v -> [(k, v)]
-toList = foldrWithKey (\k v acc -> (k, v) : acc) []
-
-keys :: Dict k v -> [k]
-keys = foldrWithKey (\k _ acc -> k : acc) []
-
-elems :: Dict k v -> [v]
-elems = foldr (:) []
-
-valid :: (Ord k) => Dict k v -> Bool
-valid (Dict t) = T.valid t
-
-instance (Eq k, Eq v) => Eq (Dict k v) where
-  Dict a == Dict b = T.size a == T.size b && go (T.cursor a) (T.cursor b)
-    where
-      go x y = case (T.next x, T.next y) of
-        (Nothing, Nothing) -> True
-        (Just (k1, v1, x'), Just (k2, v2, y')) -> k1 == k2 && v1 == v2 && go x' y'
-        _ -> False
-
-instance (Ord k, Ord v) => Ord (Dict k v) where
-  compare (Dict a) (Dict b) = go (T.cursor a) (T.cursor b)
-    where
-      go x y = case (T.next x, T.next y) of
-        (Nothing, Nothing) -> EQ
-        (Nothing, Just _) -> LT
-        (Just _, Nothing) -> GT
-        (Just (k1, v1, x'), Just (k2, v2, y')) -> compare k1 k2 <> compare v1 v2 <> go x' y'
-
-instance (Show k, Show v) => Show (Dict k v) where
-  showsPrec p d = showParen (p > 10) (showString "fromList " . shows (toList d))
+toList d = collect d []
+  where
+    collect Empty acc = acc
+    collect (Node _ l k v r) acc = collect l ((k, v) : collect r acc)
 
 instance (Ord k) => Semigroup (Dict k v) where
-  (<>) = union
+  Empty <> b = b
+  Node _ l k v r <> b = insert k v (l <> (r <> b))
 
 instance (Ord k) => Monoid (Dict k v) where
   mempty = empty
+
+pushLeft :: Dict k v -> [Dict k v] -> [Dict k v]
+pushLeft Empty stack = stack
+pushLeft t stack = pushLeft (left t) (t : stack)
+
+instance (Eq k, Eq v) => Eq (Dict k v) where
+  a == b = equal (pushLeft a []) (pushLeft b [])
+    where
+      equal [] [] = True
+      equal (x : xs) (y : ys) =
+        key x == key y
+          && value x == value y
+          && equal (pushLeft (right x) xs) (pushLeft (right y) ys)
+      equal _ _ = False
+
+instance (Show k, Show v) => Show (Dict k v) where
+  show d = "fromList " ++ show (toList d)
 
 instance Functor (Dict k) where
   fmap = map
@@ -147,10 +140,18 @@ instance Functor (Dict k) where
 instance Foldable (Dict k) where
   foldr = foldr
   foldl = foldl
-  foldMap f = foldr (\v acc -> f v <> acc) mempty
-  length = size
-  null = null
-  toList = elems
 
-instance Traversable (Dict k) where
-  traverse f (Dict t) = Dict <$> T.traverseWithKey (const f) t
+instance (Ord k, Validity k, Validity v) => Validity (Dict k v) where
+  validate = checkTree Nothing Nothing
+    where
+      checkTree _ _ Empty = mempty
+      checkTree lo hi (Node h l k v r) =
+        mconcat
+          [ check (maybe True (< k) lo && maybe True (> k) hi) "Keys are ordered",
+            check (abs (height l - height r) <= 1) "Subtree heights differ by at most one",
+            check (h == 1 + max (height l) (height r)) "Stored height is correct",
+            annotate k "Key",
+            annotate v "Value",
+            checkTree lo (Just k) l,
+            checkTree (Just k) hi r
+          ]

@@ -13,13 +13,7 @@ library
   import:          shared
   hs-source-dirs:  src
   exposed-modules: AvlDict
-  other-modules:   AvlDict.Internal
-
-executable lab2
-  import:         shared
-  hs-source-dirs: app
-  main-is:        Main.hs
-  build-depends:  lab2
+  build-depends:   validity >=0.12 && <0.13
 
 test-suite lab2-test
   import:         shared
@@ -27,8 +21,8 @@ test-suite lab2-test
   hs-source-dirs: test
   main-is:        Main.hs
   build-depends:
-    , hedgehog        >=1.4 && <1.6
     , lab2
-    , tasty           >=1.4 && <1.6
-    , tasty-hedgehog  >=1.4 && <1.5
-    , tasty-hunit     >=0.10 && <0.11
+    , validity >=0.12 && <0.13
+    , genvalidity >=1.1 && <1.2
+    , genvalidity-hspec >=1.0 && <1.1
+    , hspec >=2.9 && <3
